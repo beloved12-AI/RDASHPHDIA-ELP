@@ -7,3 +7,150 @@
   with:
     name: coverage-report
     path: coverage.xml
+name: Linux x86_64 Binary & OPA Audit
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'security/binary_audit/**'
+      - 'policy/binary_audit.rego'
+      - '.github/workflows/binary-audit.yml'
+  pull_request:
+    paths:
+      - 'security/binary_audit/**'
+      - 'policy/binary_audit.rego'
+      - '.github/workflows/binary-audit.yml'
+  workflow_dispatch:
+    inputs:
+      target_binary:
+        description: 'Path to x86_64 ELF binary to audit (defaults to /usr/bin/ls smoke test)'
+        required: false
+        default: '/usr/bin/ls'
+      run_ghidra:
+        description: 'Run headless Ghidra 12.2 / PyGhidra analysis'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  elf-and-opa-audit:
+    runs-on: ubuntu-latest
+    env:
+      TARGET_BINARY: ${{ github.event.inputs.target_binary || '/usr/bin/ls' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+
+      - name: Run pytest suite
+        run: pytest -v security/binary_audit/
+
+      - name: Inspect Linux x86_64 ELF binary
+        run: |
+          mkdir -p build/audit
+          python -m security.binary_audit.elf_inspector \
+            --binary "$TARGET_BINARY" \
+            --out build/audit/opa_input.json
+          cat build/audit/opa_input.json
+
+      - name: Set up Open Policy Agent (OPA)
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Evaluate OPA policy against ELF audit JSON
+        run: |
+          opa eval \
+            --fail-defined \
+            --data policy/binary_audit.rego \
+            --input build/audit/opa_input.json \
+            'data.rdashphdia.binary_audit.deny[msg]'
+          opa eval \
+            --fail \
+            --data policy/binary_audit.rego \
+            --input build/audit/opa_input.json \
+            'data.rdashphdia.binary_audit.allow == true'
+
+      - name: Upload ELF & OPA audit artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: elf-opa-audit-report
+          path: build/audit/opa_input.json
+
+  headless-ghidra-analysis:
+    needs: elf-and-opa-audit
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_ghidra == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      GHIDRA_VERSION: '12.2'
+      GHIDRA_ZIP: 'ghidra_12.2_PUBLIC_20261016.zip'
+      GHIDRA_URL: 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip'
+      TARGET_BINARY: ${{ github.event.inputs.target_binary || '/usr/bin/ls' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Java 21 (required for Ghidra 12.x)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Ghidra 12.2 distribution
+        id: cache-ghidra
+        uses: actions/cache@v4
+        with:
+          path: /opt/ghidra
+          key: ghidra-${{ env.GHIDRA_VERSION }}-linux-x86_64
+
+      - name: Download and extract Ghidra 12.2
+        if: steps.cache-ghidra.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /opt/ghidra
+          sudo chown -R "$USER":"$USER" /opt/ghidra
+          curl -fL "$GHIDRA_URL" -o "/tmp/$GHIDRA_ZIP"
+          unzip -q "/tmp/$GHIDRA_ZIP" -d /opt/ghidra
+          rm -f "/tmp/$GHIDRA_ZIP"
+
+      - name: Install PyGhidra
+        run: |
+          GHIDRA_DIR=$(find /opt/ghidra -maxdepth 1 -type d -name "ghidra_*_PUBLIC" | head -n 1)
+          python -m pip install --upgrade pip
+          pip install pyghidra
+
+      - name: Run headless Ghidra x86_64 extraction
+        run: |
+          GHIDRA_DIR=$(find /opt/ghidra -maxdepth 1 -type d -name "ghidra_*_PUBLIC" | head -n 1)
+          mkdir -p build/ghidra_proj build/audit
+          python security/binary_audit/ghidra_extract_x86_64.py \
+            --ghidra-dir "$GHIDRA_DIR" \
+            --project-dir build/ghidra_proj \
+            --project-name rdash_audit \
+            --binary "$TARGET_BINARY" \
+            --out build/audit/ghidra_summary.json
+          head -n 40 build/audit/ghidra_summary.json
+
+      - name: Upload Ghidra x86_64 summary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghidra-x86_64-summary
+          path: build/audit/ghidra_summary.json
