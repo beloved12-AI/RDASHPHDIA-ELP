@@ -1,1 +1,32 @@
 mkdir -p opa/policies opa/tests
+package rdashphdia.binary_audit
+
+import rego.v1
+
+default allow := false
+
+allow if {
+    count(deny) == 0
+}
+
+deny contains msg if {
+    not input.binary_audit.is_elf
+    msg := sprintf("Artifact '%s' is not a valid ELF binary", [input.binary_audit.file_path])
+}
+
+deny contains msg if {
+    input.binary_audit.is_elf
+    input.binary_audit.architecture != "x86_64"
+    msg := sprintf("Unsupported architecture '%s'; expected 'x86_64'", [input.binary_audit.architecture])
+}
+
+deny contains msg if {
+    input.binary_audit.has_stack_exec
+    msg := sprintf("Binary '%s' has an executable stack (GNU_STACK RWE)", [input.binary_audit.file_path])
+}
+
+deny contains msg if {
+    input.binary_audit.is_elf
+    not input.binary_audit.has_relro
+    msg := sprintf("Binary '%s' is missing GNU_RELRO hardening", [input.binary_audit.file_path])
+}
