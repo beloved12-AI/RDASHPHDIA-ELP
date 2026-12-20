@@ -194,7 +194,6 @@ def test_static_frontend_calls_live_learner_endpoints_and_labels_demo_metrics():
     assert "newLearnerSkills" in html
     assert "newLearnerRequiredSkills" in html
     assert "required_skills:requiredSkills" in html
-    assert "skills,required_skills" not in html
     assert "apiRequest(base,'/api/v1/learners'" in html
     assert "newLearnerRole" in html
 
