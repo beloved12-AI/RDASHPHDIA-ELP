@@ -9,6 +9,52 @@ from typing import Any, Dict, List, Tuple
 from app.api.schemas import CourseCreate, LearnerCreate, LearningEvent
 
 
+DEFAULT_COURSES = (
+    {
+        "course_id": "data-analysis-foundations",
+        "title": "Data Analysis Foundations",
+        "description": "Practice cleaning, summarizing, and interpreting data, then communicate findings with clear charts.",
+        "skills": ["data-analysis", "data-visualization", "spreadsheets"],
+    },
+    {
+        "course_id": "workplace-communication",
+        "title": "Effective Workplace Communication",
+        "description": "Build clear written updates, active listening, presentation, and collaboration habits through practice.",
+        "skills": ["communication", "presentation", "collaboration"],
+    },
+    {
+        "course_id": "project-management-basics",
+        "title": "Project Management Fundamentals",
+        "description": "Practice scoping work, sequencing tasks, managing risks, and tracking delivery against milestones.",
+        "skills": ["project-management", "project-planning", "risk-management"],
+    },
+    {
+        "course_id": "cybersecurity-essentials",
+        "title": "Cybersecurity Essentials",
+        "description": "Learn practical security awareness, access-control, incident-reporting, and safe data-handling practices.",
+        "skills": ["cybersecurity", "security-awareness", "information-security"],
+    },
+    {
+        "course_id": "cloud-devops-foundations",
+        "title": "Cloud and DevOps Foundations",
+        "description": "Understand cloud fundamentals, Linux operations, version control, and the basics of CI/CD delivery.",
+        "skills": ["cloud-computing", "linux", "ci-cd", "github"],
+    },
+    {
+        "course_id": "leadership-and-teamwork",
+        "title": "Leadership and Team Coordination",
+        "description": "Practice setting team goals, delegating work, giving feedback, and coordinating shared outcomes.",
+        "skills": ["leadership", "team-coordination", "people-management"],
+    },
+    {
+        "course_id": "programming-fundamentals",
+        "title": "Programming Fundamentals",
+        "description": "Develop problem decomposition, programming logic, debugging, and small-project implementation skills.",
+        "skills": ["programming", "python", "problem-solving"],
+    },
+)
+
+
 class NotFoundError(LookupError):
     """Raised when an API request refers to an unknown learner or course."""
 
@@ -95,6 +141,18 @@ class LearningService:
         self.courses.clear()
         self.events.clear()
         self._persist()
+
+    def seed_default_courses(self) -> None:
+        """Add the starter catalogue without replacing administrator-managed courses."""
+        for course in DEFAULT_COURSES:
+            if course["course_id"] not in self.courses:
+                self.create_course(
+                    CourseCreate(
+                        **course,
+                        mandatory_for_all=False,
+                        mandatory_for_roles=[],
+                    )
+                )
 
     def create_learner(self, request: LearnerCreate) -> Dict[str, Any]:
         if request.learner_id in self.learners:
@@ -198,7 +256,10 @@ class LearningService:
             required_by_role = {
                 role.casefold() for role in course["mandatory_for_roles"]
             }
-            mandatory = course["mandatory_for_all"] or learner["role"].casefold() in required_by_role
+            mandatory = (
+                course["mandatory_for_all"]
+                or learner["role"].casefold() in required_by_role
+            )
             relevant_gaps = [
                 open_gaps[skill_id]
                 for skill_id in course["skills"]
@@ -225,24 +286,85 @@ class LearningService:
             )
             candidates.append(
                 {
+                    "kind": "course",
                     "course_id": course["course_id"],
                     "title": course["title"],
+                    "description": course.get("description", ""),
                     "mandatory": mandatory,
                     "skill_ids": [item["skill_id"] for item in relevant_gaps],
+                    "rationale": self._course_rationale(
+                        learner, relevant_gaps, mandatory
+                    ),
                     "rules_score": round(rules_score, 4),
                     "adaptive_score": round(adaptive_score, 4),
                     "consensus_score": round((rules_score + adaptive_score) / 2, 4),
                 }
             )
 
+        covered_skills = {
+            skill_id
+            for candidate in candidates
+            for skill_id in candidate["skill_ids"]
+        }
+        uncovered_gaps = [
+            item
+            for skill_id, item in open_gaps.items()
+            if skill_id not in covered_skills
+        ]
+        for gap in uncovered_gaps:
+            relative_gap = (
+                min(gap["gap"] / gap["target"], 1.0)
+                if gap["target"]
+                else 0.0
+            )
+            skill_label = gap["skill_id"].replace("-", " ")
+            candidates.append(
+                {
+                    "kind": "practice_plan",
+                    "course_id": None,
+                    "title": f"Build {skill_label} through a focused practice plan",
+                    "description": (
+                        f"Choose a real task that uses {skill_label}. "
+                        "Set a measurable outcome, complete a small practice task, get feedback "
+                        "from a peer or manager, and reassess your skill score."
+                    ),
+                    "mandatory": False,
+                    "skill_ids": [gap["skill_id"]],
+                    "rationale": (
+                        f"Your current level is {gap['current']:.0%} against a "
+                        f"{gap['target']:.0%} target ({gap['gap']:.0%} gap). "
+                        "No catalogue course currently covers this skill, so this is a "
+                        "practice suggestion rather than a course."
+                    ),
+                    "rules_score": round(relative_gap, 4),
+                    "adaptive_score": round(relative_gap, 4),
+                    "consensus_score": round(relative_gap, 4),
+                }
+            )
+
         rules_ranked = sorted(
-            candidates, key=lambda item: (-item["rules_score"], item["course_id"])
+            candidates,
+            key=lambda item: (
+                -item["rules_score"],
+                item["kind"] != "course",
+                item["course_id"] or item["title"],
+            ),
         )
         adaptive_ranked = sorted(
-            candidates, key=lambda item: (-item["adaptive_score"], item["course_id"])
+            candidates,
+            key=lambda item: (
+                -item["adaptive_score"],
+                item["kind"] != "course",
+                item["course_id"] or item["title"],
+            ),
         )
         consensus_ranked = sorted(
-            candidates, key=lambda item: (-item["consensus_score"], item["course_id"])
+            candidates,
+            key=lambda item: (
+                -item["consensus_score"],
+                item["kind"] != "course",
+                item["course_id"] or item["title"],
+            ),
         )
 
         rules_top = rules_ranked[0]["course_id"] if rules_ranked else None
@@ -263,6 +385,30 @@ class LearningService:
             },
             "recommendations": consensus_ranked[:limit],
         }
+
+    @staticmethod
+    def _course_rationale(
+        learner: Dict[str, Any],
+        relevant_gaps: List[Dict[str, Any]],
+        mandatory: bool,
+    ) -> str:
+        reasons = []
+        if mandatory:
+            reasons.append(f"Required for the {learner['role']} role or all learners")
+        if relevant_gaps:
+            gaps = sorted(
+                relevant_gaps,
+                key=lambda item: (-item["gap"] / item["target"], item["skill_id"]),
+            )
+            reasons.append(
+                "Addresses "
+                + ", ".join(
+                    f"{item['skill_id']} ({item['current']:.0%} current, "
+                    f"{item['target']:.0%} target)"
+                    for item in gaps
+                )
+            )
+        return "; ".join(reasons) + "."
 
     def compliance(self, learner_id: str) -> Dict[str, Any]:
         learner = self._learner(learner_id)

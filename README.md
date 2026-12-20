@@ -44,6 +44,8 @@ All application routes are under `/api/v1`.
 
 `GET /api/v1/optimize?learner_id=...` remains as a deprecated alias for recommendations.
 
+On service startup, a small general-purpose starter course catalogue is added if its entries are missing; it does not replace existing courses. Recommendations explain which learner skill gaps each course addresses, and suggest a focused practice plan when no catalogue course covers an open gap. This is a transparent heuristic based on the learner's entered skill scores and role targets, not a validated learning-outcome prediction.
+
 ## Example flow
 
 Register a learner and a course:
