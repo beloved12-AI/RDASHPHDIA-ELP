@@ -10,6 +10,11 @@ router = APIRouter()
 learning = LearningService()
 
 
+@router.on_event("startup")
+async def seed_default_course_catalogue():
+    learning.seed_default_courses()
+
+
 def _call(action: Callable):
     try:
         return action()

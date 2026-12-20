@@ -93,6 +93,34 @@ def test_learner_profile_gaps_recommendations_and_compliance():
     assert compliance.json()["completion_rate"] == 0.0
 
 
+def test_starter_catalogue_recommends_courses_and_uncovered_skill_practice():
+    learning.seed_default_courses()
+    learning.create_learner(
+        LearnerCreate(
+            learner_id="profile-recommendations",
+            role="analyst",
+            skills={"data-analysis": 0.25},
+            required_skills={
+                "data-analysis": 0.8,
+                "stakeholder-interviews": 0.6,
+            },
+        )
+    )
+
+    result = learning.recommendations("profile-recommendations")
+    recs = result["recommendations"]
+    analysis = next(item for item in recs if item["course_id"] == "data-analysis-foundations")
+    practice = next(
+        item for item in recs if item["kind"] == "practice_plan"
+    )
+
+    assert analysis["skill_ids"] == ["data-analysis"]
+    assert "25% current, 80% target" in analysis["rationale"]
+    assert analysis["description"]
+    assert practice["skill_ids"] == ["stakeholder-interviews"]
+    assert "rather than a course" in practice["rationale"]
+
+
 def test_course_completion_updates_profile_and_compliance():
     create_learner()
     create_course()
@@ -162,6 +190,10 @@ def test_static_frontend_calls_live_learner_endpoints_and_labels_demo_metrics():
     assert "LIVE API OUTPUT" in html
     assert "function generateLearnerId()" in html
     assert "function createLearnerProfile()" in html
+    assert "function parseSkillMap(value)" in html
+    assert "newLearnerSkills" in html
+    assert "newLearnerRequiredSkills" in html
+    assert "required_skills:requiredSkills" in html
     assert "apiRequest(base,'/api/v1/learners'" in html
     assert "newLearnerRole" in html
 

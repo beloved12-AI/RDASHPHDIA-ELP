@@ -17,6 +17,7 @@ class LearnerCreate(BaseModel):
 class CourseCreate(BaseModel):
     course_id: str = Field(..., min_length=1, max_length=100)
     title: str = Field(..., min_length=1, max_length=200)
+    description: str = Field(default="", max_length=1000)
     skills: List[str] = Field(default_factory=list)
     mandatory_for_all: bool = False
     mandatory_for_roles: List[str] = Field(default_factory=list)
