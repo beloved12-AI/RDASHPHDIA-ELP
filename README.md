@@ -169,3 +169,10 @@ The API exposes `GET /api/v1/learning-prediction/status` and `POST /api/v1/learn
 - `LEARNING_PREDICTION_VALIDATION_REPORT`: JSON report whose `status` is `approved_external_validation` and `validated_for_deployment` is `true`.
 
 Do not set these variables for a candidate model or an offline-only report. The included evaluator deliberately sets `validated_for_deployment=false`; no empirical model or metrics are bundled. The API is therefore live and testable, but actual prediction serving remains disabled until real outcomes have been evaluated and the validation gate has been approved.
+mkdir -p .github/workflows policy security/binary_audit
+touch security/binary_audit/__init__.py
+
+# After saving the 4 files above:
+git add .github/workflows/binary-audit.yml policy/binary_audit.rego security/binary_audit/
+git commit -m "Add Linux x86_64 ELF/Ghidra binary audit and OPA policy workflow"
+git push origin main
