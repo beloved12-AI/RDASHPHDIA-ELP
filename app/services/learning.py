@@ -273,9 +273,14 @@ class LearningService:
                 for item in relevant_gaps
                 if item["target"] > 0
             ]
-            personal_score = self._mean(relative_gaps)
+            total_gap = sum(item["gap"] for item in open_gaps.values())
+            coverage = (
+                sum(item["gap"] for item in relevant_gaps) / total_gap
+                if total_gap else 0.0
+            )
+            personal_score = 0.65 * self._mean(relative_gaps) + 0.35 * coverage
             population_score = self._mean(
-                [field_priority.get(skill_id, 0.0) for skill_id in course["skills"]]
+                [field_priority.get(item["skill_id"], 0.0) for item in relevant_gaps]
             )
 
             rules_score = 1.0 if mandatory else personal_score
@@ -294,6 +299,12 @@ class LearningService:
                     "skill_ids": [item["skill_id"] for item in relevant_gaps],
                     "rationale": self._course_rationale(
                         learner, relevant_gaps, mandatory
+                    ),
+                    "skill_gaps": relevant_gaps,
+                    "next_step": (
+                        "Complete this required course and record the completion."
+                        if mandatory else
+                        "Enroll in this course, practice the listed skills, and record a follow-up assessment."
                     ),
                     "rules_score": round(rules_score, 4),
                     "adaptive_score": round(adaptive_score, 4),
@@ -330,6 +341,8 @@ class LearningService:
                     ),
                     "mandatory": False,
                     "skill_ids": [gap["skill_id"]],
+                    "skill_gaps": [gap],
+                    "next_step": "Complete a focused practice task, seek feedback, and reassess the skill.",
                     "rationale": (
                         f"Your current level is {gap['current']:.0%} against a "
                         f"{gap['target']:.0%} target ({gap['gap']:.0%} gap). "
@@ -345,6 +358,7 @@ class LearningService:
         rules_ranked = sorted(
             candidates,
             key=lambda item: (
+                not item["mandatory"],
                 -item["rules_score"],
                 item["kind"] != "course",
                 item["course_id"] or item["title"],
@@ -353,6 +367,7 @@ class LearningService:
         adaptive_ranked = sorted(
             candidates,
             key=lambda item: (
+                not item["mandatory"],
                 -item["adaptive_score"],
                 item["kind"] != "course",
                 item["course_id"] or item["title"],
@@ -361,6 +376,7 @@ class LearningService:
         consensus_ranked = sorted(
             candidates,
             key=lambda item: (
+                not item["mandatory"],
                 -item["consensus_score"],
                 item["kind"] != "course",
                 item["course_id"] or item["title"],
@@ -369,7 +385,10 @@ class LearningService:
 
         rules_top = rules_ranked[0]["course_id"] if rules_ranked else None
         adaptive_top = adaptive_ranked[0]["course_id"] if adaptive_ranked else None
-        agreement = rules_top == adaptive_top if rules_top is not None else False
+        agreement = bool(rules_ranked and adaptive_ranked) and (
+            (rules_ranked[0]["kind"], rules_ranked[0]["course_id"] or rules_ranked[0]["title"])
+            == (adaptive_ranked[0]["kind"], adaptive_ranked[0]["course_id"] or adaptive_ranked[0]["title"])
+        )
         selected = consensus_ranked[0]["course_id"] if consensus_ranked else None
 
         return {
@@ -380,6 +399,7 @@ class LearningService:
             },
             "consensus": {
                 "selected_course": selected,
+                "selected_action": consensus_ranked[0]["title"] if consensus_ranked else None,
                 "engines_agree": agreement,
                 "manager_review_recommended": bool(candidates) and not agreement,
             },
@@ -434,7 +454,12 @@ class LearningService:
             "learner_id": learner_id,
             "completed": sorted(completed),
             "outstanding": sorted(outstanding),
-            "completion_rate": round(len(completed) / total, 4) if total else 1.0,
+            "required_count": total,
+            "completed_count": len(completed),
+            "outstanding_count": len(outstanding),
+            "completion_rate": round(len(completed) / total, 4) if total else None,
+            "status": ("no_requirements" if not total else
+                       "compliant" if not outstanding else "outstanding"),
         }
 
     def skill_field(self) -> Dict[str, Any]:
