@@ -13,6 +13,16 @@ uvicorn app.main:app --reload --port 8080
 
 The interactive API reference is available at `http://localhost:8080/docs`. To run the container instead, use `make build` followed by `make run`.
 
+## Contributing changes
+
+Create a feature branch and open a pull request instead of pushing directly to `main`; `main` is protected by repository rules and a pull-request status check.
+
+```bash
+git switch -c fix/your-change
+# Make and test your changes.
+git push -u origin fix/your-change
+```
+
 ### Protect API routes with a bearer token
 
 Generate a strong random token and set `API_AUTH_TOKEN` in the service environment (never commit the token to Git). For local development, for example:
